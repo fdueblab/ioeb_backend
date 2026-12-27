@@ -15,7 +15,7 @@ from .test_clinical_creation import auth, creation_client
 
 
 JOBS = "/api/clinical-creation/jobs"
-DEMO = {"mode": "paper", "departmentId": "surgery", "paperId": "linezolid-ltr-demo", "paperVersion": "1"}
+DEMO = {"mode": "paper", "departmentId": "liver-transplant", "paperId": "linezolid-ltr-demo", "paperVersion": "1"}
 CODE_HASH = "d559892749e2fa5767d93b478389a1ec0a49e4f0df580b3d91aca17326f212f3"
 VALUES = {"当前方案": 342, "备选方案": 228, "随访复评": 216}
 
@@ -124,14 +124,37 @@ def test_preset_owner_flow(creation_client, monkeypatch, runs, compare, follow):
 
 def test_only_known_options_and_departments(creation_client, monkeypatch, runs):
     client, _ = creation_client
+    assert client.post(JOBS, headers=auth(), json={**DEMO, "departmentId": "surgery"}).status_code == 400
     path = create(client)
-    for patch in [{"departmentId": "cardiology"}, {"demoOptions": {"compare": 1, "follow": False}},
+    for patch in [{"departmentId": "surgery"}, {"departmentId": "cardiology"}, {"demoOptions": {"compare": 1, "follow": False}},
                   {"demoOptions": {"compare": False}}, {"demoOptions": {"compare": True, "follow": True, "code": "x"}}]:
         assert client.patch(path, headers=auth(), json=patch).status_code == 400
     assert generate(client, path, monkeypatch)["status"] == "completed"
     changed = client.patch(path, headers=auth(), json={"demoOptions": {"compare": False, "follow": True}})
     assert changed.get_json()["job"]["status"] == "draft"
     assert client.post(path + "/publish", headers=auth()).status_code == 409
+
+
+@pytest.mark.parametrize("target,specialty", [("surgery", "外科"), ("liver-transplant", "肝移植科")])
+def test_legacy_surgery_job_can_stay_or_move_once(creation_client, monkeypatch, runs, target, specialty):
+    client, _ = creation_client
+    # Create a pre-change job against the old catalog in the isolated test DB.
+    legacy = clinical_catalog.paper(DEMO["paperId"])
+    with monkeypatch.context() as patch:
+        patch.setattr(routes, "paper", lambda _: {**legacy, "departmentIds": ["surgery", "general"]})
+        path = create(client, {**DEMO, "departmentId": "surgery"})
+    assert client.get(path, headers=auth()).get_json()["job"]["departmentId"] == "surgery"
+    assert generate(client, path, monkeypatch)["status"] == "completed"
+    updated = client.patch(path, headers=auth(), json={"departmentId": target}).get_json()["job"]
+    assert updated["departmentId"] == target and updated["status"] == "completed"
+    if target != "surgery":
+        assert client.patch(path, headers=auth(), json={"departmentId": "surgery"}).status_code == 400
+    response = client.post(path + "/publish", headers=auth())
+    assert response.status_code == 200, response.get_json()
+    service_id = response.get_json()["job"]["serviceId"]
+    artifact = client.get(f"/api/services/{service_id}/algorithm-artifact", headers=auth()).get_json()["artifact"]
+    card = json.loads(artifact["source"]["companyIntroduce"].split(":", 1)[1])
+    assert card["departmentIds"] == [target] and card["specialty"] == specialty
 
 
 @pytest.mark.parametrize("changed", ["pdf", "version", "hash", "package", "code", "scenario"])

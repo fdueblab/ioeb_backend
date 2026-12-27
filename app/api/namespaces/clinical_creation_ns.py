@@ -376,8 +376,9 @@ class Job(Resource):
         meta = intake.setdefault("catalog", {})
         options_changed = False
         if clinical_linezolid.selected(meta):
-            if "departmentId" in body and body["departmentId"] not in clinical_linezolid.DEPARTMENTS:
-                api.abort(400, "预置演示仅适用于外科或全科与跨科室")
+            if "departmentId" in body and not clinical_linezolid.department_allowed(
+                    paper(meta["paperId"]), meta, body["departmentId"]):
+                api.abort(400, "请选择该预置论文所属的科室")
             if "demoOptions" in body:
                 if not clinical_linezolid.valid_options(body["demoOptions"]):
                     api.abort(400, "请选择有效的预置演示场景")

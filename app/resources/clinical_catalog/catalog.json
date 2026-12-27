@@ -33,6 +33,10 @@
       "name": "外科"
     },
     {
+      "id": "liver-transplant",
+      "name": "肝移植科"
+    },
+    {
       "id": "obstetrics",
       "name": "妇产科"
     },
@@ -273,7 +277,7 @@
       "doi": "10.1093/jac/dkaf147",
       "year": 2025,
       "departmentIds": [
-        "surgery",
+        "liver-transplant",
         "general"
       ],
       "sourceUrl": "https://doi.org/10.1093/jac/dkaf147",

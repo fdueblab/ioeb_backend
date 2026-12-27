@@ -41,7 +41,14 @@ def test_catalog_covers_departments_and_example_is_private(creation_client, monk
     monkeypatch.setattr(routes.requests, 'post', unexpected_fetch)
     client, _ = creation_client
     catalog = client.get('/api/clinical-creation/catalog').get_json()
-    assert len(catalog['departments']) == 13
+    assert len(catalog['departments']) == 14
+    department_ids = [d['id'] for d in catalog['departments']]
+    assert catalog['departments'][department_ids.index('surgery') + 1] == {
+        'id': 'liver-transplant', 'name': '肝移植科',
+    }
+    assignments = {p['id']: p['departmentIds'] for p in catalog['papers']}
+    assert assignments['linezolid-ltr-demo'] == ['liver-transplant', 'general']
+    assert assignments['sort'] == ['surgery', 'anesthesia']
     for dept in catalog['departments']:
         assert any(dept['id'] in p['departmentIds'] for p in catalog['papers'])
     ready = [p for p in catalog['papers'] if p['canCreate']]
