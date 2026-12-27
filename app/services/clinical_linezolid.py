@@ -7,7 +7,6 @@ from pathlib import Path
 from app.services.clinical_catalog import bundle_path, paper
 
 PAPER_ID = "linezolid-ltr-demo"
-DEPARTMENTS = ("surgery", "general")
 DEFAULT_OPTIONS = {"compare": True, "follow": True}
 _MANIFEST_SHA256 = "c86854e5d1328cd52558ec64ef71d822c5e5105e0075a31f6619d4b63e346ee9"
 _GUIDE_VALUES = {"当前方案": 342, "备选方案": 228, "随访复评": 216}
@@ -15,6 +14,13 @@ _GUIDE_VALUES = {"当前方案": 342, "备选方案": 228, "随访复评": 216}
 
 def selected(meta):
     return meta.get("sourceType") == "example" and meta.get("paperId") == PAPER_ID
+
+
+def department_allowed(item, meta, target):
+    # Existing v1 surgery jobs can keep their department, never move back to it.
+    keep_legacy = (meta.get("paperVersion") == "1" and meta.get("departmentId") == "surgery"
+                   and target == "surgery")
+    return bool(item and (target in item["departmentIds"] or keep_legacy))
 
 
 def valid_options(value):
@@ -35,8 +41,7 @@ def candidate(job, meta):
     options = meta.get("demoOptions", DEFAULT_OPTIONS)
     if not (job.mode == "paper" and selected(meta) and item and item.get("demoOnly") is True
             and meta.get("paperVersion") == item.get("version") == "1"
-            and meta.get("departmentId") in DEPARTMENTS
-            and meta["departmentId"] in item["departmentIds"] and valid_options(options)):
+            and department_allowed(item, meta, meta.get("departmentId")) and valid_options(options)):
         raise ValueError("预置论文来源、版本、科室或场景不一致")
     result = json.loads(_checked_bytes(bundle_path(item, "preset.json"), _MANIFEST_SHA256))
     if not (meta.get("paperSha256") == item["sha256"] == result["paperSha256"]
