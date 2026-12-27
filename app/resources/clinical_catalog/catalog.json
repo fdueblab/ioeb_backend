@@ -266,6 +266,24 @@
       "license": "请查看原文许可；未授权平台公开镜像",
       "checkedAt": "2026-11-17",
       "sha256": "cca04167054033dc267538c8e2d84952d2e38d248926a93590c7a9664f39c150"
+    },
+    {
+      "id": "linezolid-ltr-demo",
+      "modelName": "利奈唑胺个体暴露评估工具",
+      "doi": "10.1093/jac/dkaf147",
+      "year": 2025,
+      "departmentIds": [
+        "surgery",
+        "general"
+      ],
+      "sourceUrl": "https://doi.org/10.1093/jac/dkaf147",
+      "version": "1",
+      "demoOnly": true,
+      "readiness": "preset_demo",
+      "scope": "结合成人肝移植受者的给药与采样记录，查看利奈唑胺稳态 24 小时药物暴露估计。",
+      "accessNote": "仅回放原版指南预置案例，不计算新病例，不用于诊疗。",
+      "license": "论文版权及使用范围见原文",
+      "sha256": "be77dd383616cbb27c6b863df37930082bf9868651cb242890057e3c2f3b938a"
     }
   ]
 }

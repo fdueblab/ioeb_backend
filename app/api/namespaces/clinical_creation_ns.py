@@ -17,6 +17,7 @@ from werkzeug.utils import secure_filename
 
 from app.extensions import db
 from app.models.clinical_creation_job import ClinicalCreationJob
+from app.services import clinical_linezolid
 from app.services.service_service import ServiceServiceError, service_service
 from app.utils.auth_utils import get_request_user
 
@@ -44,14 +45,31 @@ def _login():
     return user
 
 
+def _update_running_demo(job_id, run_id, *, observed=None, **changes):
+    """An expired worker, retry or racing poll may not overwrite a newer state."""
+    query = ClinicalCreationJob.query.filter_by(id=job_id, mode="paper", run_id=run_id, status="running")
+    if observed is not None:
+        query = query.filter_by(heartbeat_at=observed.heartbeat_at, updated_at=observed.updated_at)
+    updated = query.update({**changes, "updated_at": _now()}, synchronize_session=False)
+    db.session.commit()
+    return updated == 1
+
+
 def _job(job_id, user):
     job = ClinicalCreationJob.query.filter_by(id=job_id, owner_id=str(user.id)).first()
     if job is None:
         api.abort(404, "创建任务不存在")
     if job.status == "running" and _now() - (job.heartbeat_at or job.updated_at) > STALE_AFTER_MS:
+        intake = json.loads(job.intake_json or "{}")
+        if job.mode == "paper" and clinical_linezolid.selected(intake.get("catalog") or {}):
+            # This local job has no remote Agent to reconcile or resume.
+            _update_running_demo(job.id, job.run_id, observed=job, status="interrupted",
+                                 error="预置演示验证已中断，请重新生成。", progress_text="预置演示验证已中断")
+            db.session.refresh(job)
+            return job
         # A stale local heartbeat is not evidence that the remote task stopped.
         job.progress_text = "正在确认任务状态，请勿重复提交"
-        execution = json.loads(job.intake_json or "{}").get("execution") or {}
+        execution = intake.get("execution") or {}
         if execution.get("run_id") == job.run_id and execution.get("resume_token"):
             try:
                 reply = requests.get(_agent_url() + "/api/agent/clinical-runs/" + execution["resume_token"], timeout=(2, 3))
@@ -129,8 +147,29 @@ def _worker_heartbeat(app, job_id, run_id, stop):
                 db.session.remove()
 
 
+def _generate_demo(job, run_id, catalog):
+    job_id = job.id
+    if not _update_running_demo(job_id, run_id, heartbeat_at=_now(), progress_text="正在核对预置论文并验证指南示例"):
+        return
+    result = None
+    error = None
+    try:
+        result = clinical_linezolid.candidate(job, catalog)
+        clinical_linezolid.verify_demo(result, _reference_folder(job) / run_id)
+    except (ValueError, OSError) as exc:
+        error = (str(exc)[:500] or "预置示例验证未通过") if isinstance(exc, ValueError) else "无法读取预置资料"
+        if result:
+            result["reproduction"]["status"] = "needs_review"
+    encoded = json.dumps(result, ensure_ascii=False) if result else None
+    if encoded and len(encoded.encode("utf-8")) > MAX_RESULT_BYTES:
+        raise ValueError("生成结果超过 2 MB")
+    _update_running_demo(job_id, run_id, status="needs_review" if error else "completed", result_json=encoded,
+                         error=error, progress_text="请核对预置示例" if error else "预置演示已验证，可保存并试用")
+
+
 def _generate_worker(app, job_id, run_id):
     stop = threading.Event()
+    local_demo = False
     heartbeat = threading.Thread(target=_worker_heartbeat, args=(app, job_id, run_id, stop), daemon=True)
     heartbeat.start()
     try:
@@ -139,6 +178,10 @@ def _generate_worker(app, job_id, run_id):
             if not job or job.run_id != run_id:
                 return
             intake = json.loads(job.intake_json or "{}")
+            catalog = intake.get("catalog") or {}
+            local_demo = job.mode == "paper" and clinical_linezolid.selected(catalog)
+            if local_demo:
+                return _generate_demo(job, run_id, catalog)
             draft = intake.get("formDraft") or {}
             narrative = job.description.strip()
             messages = json.loads(job.messages_json or "[]")
@@ -241,6 +284,9 @@ def _generate_worker(app, job_id, run_id):
     except Exception as exc:
         app.logger.exception("Clinical creation generation failed: %s", job_id)
         with app.app_context():
+            if local_demo:
+                _update_running_demo(job_id, run_id, status="failed", error="预置示例验证失败", progress_text="生成失败")
+                return
             current = db.session.get(ClinicalCreationJob, job_id)
             if current and current.run_id == run_id:
                 _save(current, status="failed", error=str(exc)[:1000], progress_text="生成失败")
@@ -300,6 +346,11 @@ class Jobs(Resource):
             job.notes = "希望复现“" + suggested["modelName"] + "”。请依据原文的公式、变量定义、单位及参数实现计算；缺少必要材料时明确说明，不自行补全。"
         if selected:
             metadata.update(paperId=selected["id"], paperVersion=selected["version"], paperSha256=selected["sha256"])
+            if clinical_linezolid.selected(metadata):
+                options = body.get("demoOptions", clinical_linezolid.DEFAULT_OPTIONS)
+                if not clinical_linezolid.valid_options(options):
+                    api.abort(400, "请选择有效的预置演示场景")
+                metadata["demoOptions"] = options
             try:
                 attach_paper(job, selected)
             except (OSError, ValueError):
@@ -321,11 +372,22 @@ class Job(Resource):
             api.abort(409, "当前状态不能修改创建信息")
         body = request.get_json(silent=True) or {}
         values = {}
+        intake = json.loads(job.intake_json or "{}")
+        meta = intake.setdefault("catalog", {})
+        options_changed = False
+        if clinical_linezolid.selected(meta):
+            if "departmentId" in body and body["departmentId"] not in clinical_linezolid.DEPARTMENTS:
+                api.abort(400, "预置演示仅适用于外科或全科与跨科室")
+            if "demoOptions" in body:
+                if not clinical_linezolid.valid_options(body["demoOptions"]):
+                    api.abort(400, "请选择有效的预置演示场景")
+                if body["demoOptions"] != meta.get("demoOptions"):
+                    meta["demoOptions"] = body["demoOptions"]
+                    values["intake_json"] = json.dumps(intake, ensure_ascii=False)
+                    options_changed = True
         if "departmentId" in body:
             if not department(body["departmentId"]):
                 api.abort(400, "请选择有效科室")
-            intake = json.loads(job.intake_json or "{}")
-            meta = intake.setdefault("catalog", {})
             if meta.get("departmentId") != body["departmentId"]:
                 meta["departmentId"] = body["departmentId"]
                 values["intake_json"] = json.dumps(intake, ensure_ascii=False)
@@ -338,7 +400,7 @@ class Job(Resource):
             value = bool(body["referenceReviewed"])
             if value != job.reference_reviewed:
                 values["reference_reviewed"] = value
-        if any(key != "intake_json" for key in values) and job.status in {"completed", "failed", "interrupted", "needs_review"}:
+        if (options_changed or any(key != "intake_json" for key in values)) and job.status in {"completed", "failed", "interrupted", "needs_review"}:
             values.update(status="draft", result_json=None, error=None, progress_step=0)
         return {"job": (_save(job, **values) if values else job).snapshot()}
 
@@ -463,6 +525,13 @@ class Publish(Resource):
         if job.status != "completed" or not job.result_json:
             api.abort(409, "请先完成算法生成")
         result = json.loads(job.result_json)
+        catalog_meta = json.loads(job.intake_json or "{}").get("catalog") or {}
+        preset = None
+        if clinical_linezolid.selected(catalog_meta):
+            try:
+                preset = clinical_linezolid.publication_source(job, catalog_meta, result)
+            except (OSError, ValueError):
+                api.abort(409, "预置材料或验证记录不一致，请重新生成")
         code = str(result.get("generated_code") or "")
         if not code.strip():
             api.abort(400, "生成结果缺少源码")
@@ -492,7 +561,18 @@ class Publish(Resource):
                 "limitations": str(summary.get("limitations") or "尚未完成独立临床验证"),
                 "intendedUse": "研究与实现核对，不用于独立诊疗决策", "reviewStatus": "pending",
             }
-            catalog_meta = json.loads(job.intake_json or "{}").get("catalog") or {}
+            if preset:
+                card.update(
+                    demoOnly=True, task="利奈唑胺个体药物暴露评估", population=spec["clinicalScope"],
+                    inputs="基础信息、给药记录、采样记录与化验指标",
+                    units="剂量 mg，时间 h，血药浓度 mg/L，化验指标 μmol/L，暴露量 mg·h/L",
+                    output="稳态 24 小时药物暴露量（AUCss,24h）", horizon="稳态下的 24 小时",
+                    timepoint="取得给药记录和血药浓度监测结果后",
+                    exclusions="不适用于指南示例以外的病例", missing="仅回放完整示例，不补全缺失记录",
+                    dataSource="Linezolid AUC Calculator 使用指南第 2–3 页",
+                    validation="平台受限环境回放指南示例", intendedUse="预置演示，不用于诊疗",
+                    references="Shi X, Yang W, Zhao F, et al. J Antimicrob Chemother. 2025. DOI " + preset["doi"],
+                )
             dept = department(catalog_meta.get("departmentId"))
             if dept:
                 card.update(specialty=dept["name"], departmentIds=[dept["id"]])
@@ -509,6 +589,9 @@ class Publish(Resource):
                            "generationEvidence": ["依据论文复现" if job.mode == "paper" else "对话创建",
                                                   job.reference_name or "未提供论文"]},
             }
+            if preset:
+                meta["source"]["presetDemo"] = preset
+                meta["source"]["generationEvidence"][0] = "预置演示，仅回放原版工具使用指南示例"
             if isinstance(inputs, list) and inputs and result.get("smoke_input"):
                 meta["algorithm_spec"] = spec
                 meta["smoke_input"] = result["smoke_input"]

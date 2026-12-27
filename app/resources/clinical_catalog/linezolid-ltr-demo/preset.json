@@ -1,0 +1,52 @@
+{
+  "paperId": "linezolid-ltr-demo",
+  "paperVersion": "1",
+  "demoOnly": true,
+  "doi": "10.1093/jac/dkaf147",
+  "guideUrl": "https://optimaldose.shinyapps.io/LinezolidAUC/userguide.pdf",
+  "paperSha256": "be77dd383616cbb27c6b863df37930082bf9868651cb242890057e3c2f3b938a",
+  "guideSha256": "01a079228b9089d64f06151bc5d136315b51ea0b31b570aff579a0bba3dfd507",
+  "code_filename": "linezolid_demo.py",
+  "sourceSha256": "d559892749e2fa5767d93b478389a1ec0a49e4f0df580b3d91aca17326f212f3",
+  "algorithm_spec": {
+    "title": "利奈唑胺个体暴露评估工具 · 预置演示",
+    "description": "回放原版 Shiny 使用指南中所选场景的固定输入和预置结果。",
+    "clinicalScope": "使用利奈唑胺的成人肝移植受者",
+    "inputs": [
+      {
+        "name": "scenario",
+        "type": "string",
+        "label": "预置场景",
+        "required": true,
+        "options": [
+          "当前方案",
+          "备选方案",
+          "随访复评"
+        ]
+      }
+    ],
+    "output": {
+      "type": "object",
+      "description": "指南示例中的稳态 24 小时药物暴露量（AUCss,24h），单位 mg·h/L。"
+    }
+  },
+  "smoke_input": {
+    "scenario": "当前方案"
+  },
+  "model_summary": {
+    "purpose": "结合给药与采样记录，查看模型对当前方案的暴露估计，并按所选场景比较方案或复评。",
+    "input_description": "按场景载入固定的基础信息、化验指标、给药记录、采血时间和实测血药浓度。",
+    "output_description": "指南示例中的稳态 24 小时药物暴露量（AUCss,24h），单位 mg·h/L。",
+    "usage_scenarios": [
+      "当前方案",
+      "备选方案",
+      "随访复评"
+    ],
+    "limitations": "指南预置案例，仅供演示，不用于诊疗。"
+  },
+  "reproduction": {
+    "mode": "preset_demo",
+    "status": "pending_runtime"
+  },
+  "model_name": "利奈唑胺个体暴露评估工具 · 预置演示"
+}

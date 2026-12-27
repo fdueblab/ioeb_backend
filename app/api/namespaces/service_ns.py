@@ -946,6 +946,9 @@ class ScenarioGeneratedUpload(Resource):
         if args.get("source"):
             try:
                 meta["source"] = _pending_clinical_source(json.loads(args["source"]))
+                # Only a validated catalog publication can create a preset artifact.
+                if isinstance(meta["source"], dict):
+                    meta["source"].pop("presetDemo", None)
             except json.JSONDecodeError as e:
                 return {"status": "error", "message": f"source JSON 格式错误: {str(e)}"}, 400
 

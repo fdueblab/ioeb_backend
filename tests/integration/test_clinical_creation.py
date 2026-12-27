@@ -45,7 +45,10 @@ def test_catalog_covers_departments_and_example_is_private(creation_client, monk
     for dept in catalog['departments']:
         assert any(dept['id'] in p['departmentIds'] for p in catalog['papers'])
     ready = [p for p in catalog['papers'] if p['canCreate']]
-    assert len(catalog['papers']) == 11
+    original = {'qrisk3', '4c', 'gbs', 'qdiabetes', 'qkidney', 'ssv', 'adnex', 'sort',
+                'febrile-child', 'priest', 'abc2sph'}
+    assert len(catalog['papers']) == len(original) + 1
+    assert {p['id'] for p in catalog['papers']} == original | {'linezolid-ltr-demo'}
     assert {p['id'] for p in ready} == {p['id'] for p in catalog['papers']} - {'adnex'}
     unavailable = next(p for p in catalog['papers'] if p['id'] == 'adnex')
     assert client.post('/api/clinical-creation/jobs', headers=auth(), json=dict(mode='paper', departmentId='oncology', paperId='adnex', paperVersion=unavailable['version'])).status_code == 409
