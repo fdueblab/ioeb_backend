@@ -1,0 +1,3 @@
+Population pharmacokinetics and thrombocytopenia risk assessment of linezolid in liver transplant recipients
+Shi X, Yang W, Zhao F, et al. Journal of Antimicrobial Chemotherapy, 2025. DOI 10.1093/jac/dkaf147
+论文第 5 页表 2 列出群体药动学模型参数。此演示仅回放原版 Linezolid AUC Calculator 使用指南第 2–3 页的固定记录和结果，不进行新病例计算，不用于诊疗。
